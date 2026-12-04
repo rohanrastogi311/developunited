@@ -67,11 +67,24 @@ export function queueStatus(caseData, state = {}) {
   return 'Ready for agent';
 }
 
+export function missingArrivalAirport(record) {
+  if (GUIDE[record.case_id] || record.commitment_constraint || record.commitment_start_local || record.commitment_end_local) return '';
+  const affected = record.segments?.filter(segment => segment.segment_status !== 'Confirmed') ?? [];
+  return affected.length === 1 && record.options?.length ? affected[0].destination : '';
+}
+
+export function validArrivalCutoff(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(value)) return false;
+  const parsed = new Date(value.replace(' ', 'T') + 'Z');
+  return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().slice(0, 16).replace('T', ' ') === value;
+}
+
 export function evaluate(caseData, options, state = {}, partySize = 1) {
   const guide = GUIDE[caseData.case_id];
   const fast = FAST_CASES.has(caseData.case_id);
   const approvalLimit = state.rules?.find(rule => rule.field === 'approvalAboveUsd')?.value ?? BASE_RULES[caseData.company_id]?.approvalAboveUsd ?? 200;
   const connectionLimit = state.rules?.find(rule => rule.field === 'maxConnections')?.value ?? 1;
+  const arrivalAirport = missingArrivalAirport(caseData);
   const deadline = guide?.timing ? state.deadline : caseData.commitment_start_local;
   const lowestLogical = Math.min(...options.filter(option =>
     option.cabin === 'Economy' && Number(option.seats_left) >= partySize &&
@@ -87,7 +100,7 @@ export function evaluate(caseData, options, state = {}, partySize = 1) {
     if (!option.seats_left) return row('Review', 'Seat count unavailable.');
     if (seats < partySize) return row('Unavailable', `Only ${seats} seats for ${partySize} travelers.`);
     if (state.guidance?.nonstopOnly && Number(option.stops)) return row('Guidance conflict', 'Agent confirmed that this traveler needs a nonstop.');
-    const minimum = Number(caseData.traveler?.accessibility_needs?.match(/(d+)+? min connections/i)?.[1] ?? 0);
+    const minimum = Number(caseData.traveler?.accessibility_needs?.match(/(\d+)\+? min connections/i)?.[1] ?? 0);
     const connection = Number(option.shortest_connection_min);
     if (minimum && Number(option.stops) && (!connection || connection < minimum)) {
       return row('Connection too short', connection
@@ -96,6 +109,15 @@ export function evaluate(caseData, options, state = {}, partySize = 1) {
     }
     if (state.guidance?.pending) return row('Review', 'Confirm how the traveler guidance should apply.');
     if (fast) return fastOption(caseData, option, cost, row);
+    if (arrivalAirport) {
+      if (!validArrivalCutoff(state.arrivalCutoff)) return row('Review', 'Confirm the latest acceptable airport arrival.');
+      if (option.route.split(' → ').at(-1) !== arrivalAirport) {
+        return row('Review', 'Different arrival airport. Verify the ground transfer separately.');
+      }
+      if (!validArrivalCutoff(option.arrive_local)) return row('Review', 'Verify the flight arrival time.');
+      if (option.arrive_local > state.arrivalCutoff) return row('Misses commitment', 'Lands after the verified airport cutoff.');
+      return row('Timing verified', 'Meets the verified airport cutoff. Check the company policy and remaining itinerary before booking.');
+    }
     if (!guide) return row('Review', 'Verify full itinerary, policy and timing before action.');
     if (!deadline) return row('Review', 'Confirm which meeting time applies.');
     if (option.arrive_local >= deadline) return row('Misses commitment', 'Lands at or after the recorded commitment time.');
@@ -118,7 +140,7 @@ export function evaluate(caseData, options, state = {}, partySize = 1) {
 
     return row('Eligible', Number(option.stops) ? 'Arrives the previous day with one connection.' : 'Nonstop and arrives the previous day.');
   }).sort((a, b) => {
-    const priority = ['Eligible', 'Verify airport', 'Approval required', 'Review', 'Outside policy', 'Misses commitment', 'Guidance conflict', 'Connection too short', 'Unavailable'];
+    const priority = ['Eligible', 'Verify airport', 'Approval required', 'Timing verified', 'Review', 'Outside policy', 'Misses commitment', 'Guidance conflict', 'Connection too short', 'Unavailable'];
     return priority.indexOf(a.status) - priority.indexOf(b.status)
       || a.cost - b.cost
       || Number(a.option.stops) - Number(b.option.stops)

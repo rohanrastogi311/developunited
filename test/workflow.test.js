@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { nonstopGuidance, verifiedPolicyRules } from '../public/decision.js';
-import { confirmDraft, holdExpired, HOUR, lane, optionsFor, prepareRecords, recommendation, recordedMetrics, stageDecision, TABS } from '../public/workflow.js';
+import { changeMeetingTime, confirmDraft, holdExpired, HOUR, lane, optionsFor, prepareRecords, recommendation, recordedMetrics, stageDecision, TABS } from '../public/workflow.js';
 
 const sample = JSON.parse(readFileSync(new URL('../public/sample.json', import.meta.url)));
 const records = prepareRecords(sample);
@@ -68,4 +68,31 @@ test('off-United share and commitment errors use recorded outcomes', () => {
   assert.equal(metrics.offUnited, 1);
   assert.equal(metrics.missedCommitments, 1);
   assert.deepEqual(metrics.overrides, ['Policy exception']);
+});
+
+test('a meeting-time switch invalidates Mateo’s staged flight until it is restaged', () => {
+  const record = find('RB-1009');
+  const later = '2026-11-18 10:00';
+  const earlier = '2026-11-17 13:00';
+  assert.equal(recommendation(record, {})?.option.flights, undefined);
+  assert.equal(recommendation(record, { deadline: later })?.option.flights, 'UA 2190');
+  assert.equal(recommendation(record, { deadline: earlier }), undefined);
+  const draft = stage(record, { deadline: later }, 'OPT-0032');
+  const switched = { deadline: later, draft, ...changeMeetingTime(record, { deadline: later, draft }, earlier) };
+  assert.equal(switched.draft.needsReview, true);
+  assert.match(confirmDraft(record, switched).error, /invalidated/);
+  const restored = { ...switched, ...changeMeetingTime(record, switched, later) };
+  assert.match(confirmDraft(record, restored).error, /invalidated/);
+  const replacement = stage(record, restored, 'OPT-0032');
+  assert.ok(confirmDraft(record, { ...restored, draft: replacement }).action);
+});
+
+test('ordinary missing-arrival case recalculates timing without granting policy clearance', () => {
+  const record = find('RB-1039');
+  const state = { arrivalCutoff: '2026-11-16 08:00', arrivalSource: 'Traveler call' };
+  const results = optionsFor(record, state);
+  assert.equal(results.find(row => row.option.flights === 'UA 1411').status, 'Timing verified');
+  assert.equal(results.find(row => row.option.flights === 'UA 1638').status, 'Misses commitment');
+  assert.equal(lane(record, state), TABS[1]);
+  assert.ok(stageDecision(record, state, results[0].option.option_id).error);
 });

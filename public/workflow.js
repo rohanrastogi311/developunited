@@ -1,4 +1,4 @@
-import { evaluate, FAST_CASES, GUIDE, verifiedPolicyRules } from './decision.js';
+import { evaluate, FAST_CASES, GUIDE, verifiedPolicyRules, missingArrivalAirport } from './decision.js';
 
 export const TABS = ['Ready to approve', 'Needs your call', 'Waiting on someone', 'No action'];
 export const HOLD_HOURS = 36;
@@ -40,6 +40,7 @@ export function lane(record, state, now = Date.now()) {
   if (state.closed || state.outcome?.booked) return TABS[3];
   if (holdExpired(state, now)) return TABS[1];
   if (state.action) return TABS[2];
+  if (state.draft?.needsReview) return TABS[1];
   return recommendation(record, state) ? TABS[0] : TABS[1];
 }
 
@@ -49,11 +50,18 @@ export function queueReason(record, state) {
   if (holdExpired(state)) return 'Hold expired. Recheck inventory.';
   if (state.action?.type === 'hold') return 'Traveler response pending';
   if (state.action?.type === 'approval') return 'Corporate approval pending';
+  if (state.draft?.needsReview) return 'Staged flight needs review';
   if (state.draft) return 'Staged for review';
   if (state.inventoryRecheck) return 'Recheck seats after the hold expired';
   if (state.guidance?.pending) return 'Confirm traveler guidance';
   if (record.trip_group_id) return `Review together · ${record.partySize} travelers`;
   if (record.case_id === 'RB-1012') return '20-minute retime. Check whether the traveler can keep it.';
+  if (missingArrivalAirport(record)) {
+    if (!state.arrivalCutoff) return 'Confirm latest acceptable arrival';
+    return optionsFor(record, state).some(item => item.status === 'Timing verified')
+      ? 'Arrival verified · Policy and itinerary review remains'
+      : 'No same-airport option meets the verified cutoff';
+  }
   if (record.case_id === 'RB-1009' && state.deadline) {
     return recommendation(record, state) ? 'Meeting time confirmed' : 'No flight meets the confirmed deadline';
   }
@@ -67,6 +75,16 @@ export function actionType(result) {
   return null;
 }
 
+export function changeMeetingTime(record, state, deadline) {
+  if (deadline && !GUIDE[record.case_id]?.timing?.some(source => source.value === deadline)) return {};
+  const patch = { deadline };
+  if (state.draft) {
+    const selected = optionsFor(record, { ...state, deadline }).find(item => item.option.option_id === state.draft.optionId);
+    if (actionType(selected) !== state.draft.type) patch.draft = { ...state.draft, needsReview: true };
+  }
+  return patch;
+}
+
 export function stageDecision(record, state, optionId, { reason = '', recommendedId, now = Date.now() } = {}) {
   if (state.action || state.closed || state.outcome?.booked) return { error: 'This case already has a recorded action.' };
   const result = optionsFor(record, state).find(item => item.option.option_id === optionId);
@@ -76,15 +94,35 @@ export function stageDecision(record, state, optionId, { reason = '', recommende
   const override = type === 'approval' || reference !== optionId;
   if (override && !reason.trim()) return { error: 'Add a reason for the override or exception.' };
   const approver = record.policy.approver_role || 'corporate approver';
-  const message = type === 'hold'
-    ? `Your itinerary was disrupted. We can offer ${result.option.flights} (${result.option.route}), departing ${result.option.depart_local} local. Please confirm whether this works before the hold expires.`
-    : `Please review a travel policy exception for ${result.option.flights} (${result.option.route}). Added trip cost: USD ${result.cost}. Reason: ${reason.trim()}`;
+  const message = composeDraft(record, state, result, type, reason);
   return { draft: { type, optionId, reference, reason: reason.trim(), override, stagedAt: now, message, recipient: type === 'hold' ? 'Traveler' : approver } };
+}
+
+const redactOptionIds = text => text.replace(/bOPT-d+b/gi, '').replace(/ {2,}/g, ' ').trim();
+
+export function composeDraft(record, state, result, type, reason = '', introduction = '') {
+  const { option, cost, detail } = result;
+  const flight = `${option.flights} (${option.route})`;
+  const intro = redactOptionIds(introduction);
+  if (type === 'hold') {
+    return [intro || 'Your itinerary was disrupted.', `We can offer ${flight}, departing ${option.depart_local} local.`,
+      'Please confirm whether this works before the hold expires.'].join(' ');
+  }
+  const lowerFare = optionsFor(record, state).find(item => ['Eligible', 'Verify airport'].includes(item.status) && item.cost < cost);
+  const conflict = lowerFare && record.case_id === 'RB-1003'
+    ? `The client requires the lowest available economy fare. ${lowerFare.option.flights} is $${cost - lowerFare.cost} cheaper${lowerFare.status === 'Eligible' ? ' and eligible' : ', with alternate airport verification pending'}.`
+    : detail;
+  const amount = cost < 0 ? `−$${Math.abs(cost)}` : `$${cost}`;
+  return [intro || 'I’m requesting a travel policy exception.',
+    `Proposed flight: ${flight}. Added trip cost: ${amount}.`,
+    `Policy conflict: ${conflict} Agent justification: ${redactOptionIds(reason)}`,
+    'Please confirm whether this exception is approved.'].join(' ');
 }
 
 export function reviewDraft(record, state) {
   const draft = state.draft;
   if (!draft || state.action || state.closed) return { error: 'This item is no longer staged.' };
+  if (draft.needsReview) return { error: 'Meeting time changed and invalidated this flight. Return to the case and stage a new selection.' };
   const current = optionsFor(record, state).find(item => item.option.option_id === draft.optionId);
   if (actionType(current) !== draft.type) return { error: 'Eligibility changed. Return to the case and select again.' };
   if (!draft.message.trim()) return { error: 'Enter a message before approval.' };

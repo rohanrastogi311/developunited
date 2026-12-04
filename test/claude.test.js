@@ -68,16 +68,49 @@ test('policy analysis returns exact supported thresholds and flags fabricated on
   assert.deepEqual(answer.rules.map(rule => rule.value), [200]);
 });
 
-test('drafting an approval message accepts a policy exception and rejects hold claims for it', async () => {
+test('Claude approval draft preserves Ruth’s reason, proposed flights, policy conflict and cost', async () => {
+  const reason = 'Preserve the original arrival airport, IAD.';
   const advise = createClaudeAdvisor(sample, {
     apiKey: 'test-key', request: async (_, options) => {
       const evidence = JSON.parse(JSON.parse(options.body).messages[0].content);
       assert.equal(evidence.action, 'approval');
-      assert.equal(evidence.option.id, 'OPT-0002');
-      return Response.json({ content: [{ type: 'text', text: '{"message":"Please review the $289 extra hotel cost."}' }] });
+      assert.equal(evidence.option.flights, 'UA 2263 + UA 1730');
+      assert.equal(evidence.agentJustification, reason);
+      assert.equal(Object.hasOwn(evidence.option, 'id'), false);
+      return Response.json({ content: [{ type: 'text', text: '{"message":"Please reply when you have a chance so we can see whether we can move forward."}' }] });
     },
   });
-  const input = { caseId: 'RB-1001', kind: 'message', optionId: 'OPT-0002' };
+  const input = { caseId: 'RB-1003', airportVerified: true, kind: 'message', optionId: 'OPT-0010', reason };
   assert.deepEqual(await advise({ ...input, action: 'hold' }), { source: 'rules', reason: 'invalid' });
-  assert.equal((await advise({ ...input, action: 'approval' })).message, 'Please review the $289 extra hotel cost.');
+  const { message } = await advise({ ...input, action: 'approval' });
+  assert.ok(message.includes(reason));
+  assert.match(message, /UA 2263 \+ UA 1730.*Added trip cost: \$0.*lowest available economy fare.*DL 2414.*\$46 cheaper.*eligible/);
+  assert.doesNotMatch(message, /OPT-|Please reply/);
+  assert.equal(message.match(/Please /g).length, 1);
+});
+
+test('traveler draft contains one response request even when Claude adds one', async () => {
+  const advise = createClaudeAdvisor(sample, {
+    apiKey: 'test-key',
+    request: async () => Response.json({ content: [{ type: 'text', text: '{"message":"Please reply to confirm this works."}' }] }),
+  });
+  const { message } = await advise({ caseId: 'RB-1001', kind: 'message', optionId: 'OPT-0001', action: 'hold' });
+  assert.match(message, /UA 2214/);
+  assert.equal(message.match(/Please /g).length, 1);
+  assert.doesNotMatch(message, /Please reply|OPT-/);
+});
+
+test('follow-ups receive the agent’s question and the selected meeting source', async () => {
+  const advise = createClaudeAdvisor(sample, {
+    apiKey: 'test-key',
+    request: async (_, options) => {
+      const evidence = JSON.parse(JSON.parse(options.body).messages[0].content);
+      assert.equal(evidence.question, 'Why is UA 2190 unavailable?');
+      assert.equal(evidence.case.commitment.chosenSource, 'Trip purpose · Oct 20');
+      assert.equal(evidence.case.options.find(item => item.flights === 'UA 2190').status, 'Misses commitment');
+      return Response.json({ content: [{ type: 'text', text: '{"message":"It lands after the earlier meeting."}' }] });
+    },
+  });
+  const result = await advise({ caseId: 'RB-1009', deadline: '2026-11-17 13:00', kind: 'followup', question: 'Why is UA 2190 unavailable?' });
+  assert.deepEqual(result, {source: 'claude', message: 'It lands after the earlier meeting.'});
 });

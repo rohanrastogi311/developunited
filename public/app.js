@@ -1,7 +1,7 @@
-import { GUIDE, nonstopGuidance, totalCost, verifiedPolicyRules } from './decision.js';
+import { GUIDE, nonstopGuidance, totalCost, verifiedPolicyRules, missingArrivalAirport, validArrivalCutoff } from './decision.js';
 import {
   TABS, HOUR, HOLD_HOURS, prepareRecords, caseState, optionsFor, recommendation,
-  lane, queueReason, actionType, stageDecision, reviewDraft, confirmDraft, holdExpired, recordedMetrics,
+  lane, queueReason, actionType, stageDecision, reviewDraft, confirmDraft, holdExpired, recordedMetrics, changeMeetingTime,
 } from './workflow.js';
 
 const app = document.querySelector('#app');
@@ -11,7 +11,6 @@ const emptyStore = () => ({ cases: {}, preferences: {}, policies: {} });
 const store = loadStore();
 const queueSelection = new Set();
 const reviewExclusions = new Set();
-const suggestions = new Map();
 const policyDrafts = new Map();
 let records = [];
 let queueTab = TABS[0];
@@ -177,6 +176,7 @@ function renderRows() {
 }
 
 function commitment(record, state) {
+  if (state.arrivalCutoff) return `Latest acceptable arrival at ${missingArrivalAirport(record)} · ${date(state.arrivalCutoff, true)} local`;
   const timing = GUIDE[record.case_id]?.timing;
   if (timing && !state.deadline) return `${record.commitment}. Shared calendar and booking notes disagree.`;
   const time = timing ? state.deadline : record.commitment_constraint === 'Depart after' ? record.commitment_end_local : record.commitment_start_local;
@@ -185,12 +185,27 @@ function commitment(record, state) {
 
 function warnings(record, state) {
   const timing = GUIDE[record.case_id]?.timing;
-  if (timing) return `<form id="timing" class="inline-form">
-    <label for="deadline">Confirm meeting time</label>
-    <select id="deadline" name="deadline" required ${state.action ? 'disabled' : ''}>
-      <option value="">Choose a source</option>
-      ${timing.map(item => `<option value="${e(item.value)}" ${state.deadline === item.value ? 'selected' : ''}>${e(date(item.value, true))} · ${e(item.source)}</option>`).join('')}
-    </select>${state.action ? '' : '<button class="secondary">Apply</button>'}</form>`;
+  if (timing) {
+    const source = timing.find(item => item.value === state.deadline);
+    return `<div class="timing-choice">
+      <label for="deadline">Which meeting time should we use?</label>
+      <select id="deadline" ${state.action ? 'disabled' : ''}>
+        <option value="">Choose a source</option>
+        ${timing.map(item => `<option value="${e(item.value)}" ${state.deadline === item.value ? 'selected' : ''}>${e(date(item.value, true))} · ${e(item.source)}</option>`).join('')}
+      </select>
+      ${source ? `<small role="status">Using ${e(date(source.value, true))} from ${e(source.source)}.</small>` : ''}
+    </div>`;
+  }
+  const airport = missingArrivalAirport(record);
+  if (airport) return `<form id="arrival-proof" class="arrival-proof">
+    <p>Latest arrival at ${e(airport)} is missing. ${e(record.trip_purpose || 'The workbook has no trip purpose for this case.')}</p>
+    <div class="inline-form">
+      <label>Latest arrival at ${e(airport)} (local)<input name="cutoff" type="datetime-local" value="${e(state.arrivalCutoff?.replace(' ', 'T'))}" required></label>
+      <label>Verification source<input name="source" maxlength="100" required value="${e(state.arrivalSource)}" placeholder="Traveler or calendar"></label>
+      <button class="secondary">Record verified arrival</button>
+    </div>
+    <small role="status">${state.arrivalCutoff ? `Verified with ${e(state.arrivalSource)}. Timing updated; policy and itinerary review remains.` : 'Allow for ground transfer when you enter the latest airport arrival.'}</small>
+  </form>`;
   if (record.case_id === 'RB-1003') return `<label class="checkbox"><input id="verify-airport" type="checkbox" ${state.airportVerified ? 'checked' : ''} ${state.action ? 'disabled' : ''}> DCA arrival and ground transfer verified</label>`;
   if (record.partySize > 1) return `<p class="warning">${record.partySize} linked travelers. Repeated seat counts are shared.</p>`;
   if (record.traveler.accessibility_needs) return `<p class="warning">${e(record.traveler.accessibility_needs)}</p>`;
@@ -239,8 +254,24 @@ function optionTable(results, best, selectable) {
     <tbody>${optionRows(results, best, selectable)}</tbody></table></div>`;
 }
 
-function adviceKey(record, state) {
-  return JSON.stringify([record.case_id, state.deadline, state.airportVerified, state.guidance, state.rules, state.inventoryRecheck]);
+function decisionSummary(record, state, best, results) {
+  if (best) {
+    if (record.case_id === 'RB-1003') return 'Lowest eligible economy fare. Saves $46 but changes the arrival airport from IAD to DCA. The ground transfer is verified.';
+    const alternative = results.find(item => item !== best && item.status === 'Eligible');
+    const tradeOff = best.detail.includes('preference') || record.case_id === 'RB-1003' || !alternative
+      ? '' : ` The next eligible option is ${alternative.option.flights}, arriving ${date(alternative.option.arrive_local, true)} local.`;
+    return best.detail + tradeOff;
+  }
+  if (GUIDE[record.case_id]?.timing) {
+    return state.deadline
+      ? 'No listed flight makes this meeting time. Verify whether the other source is current or search for more inventory.'
+      : 'Which meeting time is current? Choose the verified source above to compare eligible flights.';
+  }
+  if (record.case_id === 'RB-1003' && !state.airportVerified) return 'Can the traveler land at DCA? Verify the airport and ground transfer to compare the lower fare against United.';
+  if (missingArrivalAirport(record)) return state.arrivalCutoff
+    ? queueReason(record, state) + '. Continue with manual review.'
+    : 'What is the latest acceptable airport arrival? Verify it with the traveler or calendar, then record it above.';
+  return queueReason(record, state) + '. Review the case evidence before selecting an action.';
 }
 
 async function getAI(record, state, details = {}) {
@@ -250,7 +281,8 @@ async function getAI(record, state, details = {}) {
       signal: AbortSignal.timeout(12500),
       body: JSON.stringify({
         caseId: record.case_id, deadline: state.deadline, airportVerified: state.airportVerified,
-        guidance: state.guidance, rules: state.rules, inventoryRecheck: state.inventoryRecheck, ...details,
+        guidance: state.guidance, rules: state.rules, inventoryRecheck: state.inventoryRecheck,
+        arrivalCutoff: state.arrivalCutoff, arrivalSource: state.arrivalSource, ...details,
       }),
     });
     return await response.json();
@@ -277,14 +309,11 @@ function refreshCase(record, focus) {
 function renderCase(record) {
   const state = stateFor(record);
   const results = optionsFor(record, state);
-  const advice = suggestions.get(adviceKey(record, state));
-  const eligible = results.filter(item => item.status === 'Eligible');
-  const best = advice?.source === 'claude' ? eligible.find(item => item.option.option_id === advice.optionId) : eligible[0];
+  const best = results.find(item => item.status === 'Eligible');
   const bestId = best?.option.option_id;
   const ordered = best ? [best, ...results.filter(item => item !== best)] : results;
   const guidance = state.guidance;
   const canStage = !state.action && !state.closed && !state.outcome?.booked;
-  const reviewText = record.case_id === 'RB-1012' ? 'Check whether the traveler can keep the original flight.' : queueReason(record, state);
   document.title = `${record.case_id} · United Rebooking Desk`;
   app.innerHTML = `<a class="back" href="#">← Queue</a>
     <header class="case-header"><h1>${e(record.traveler.name)}</h1><p>${e(record.policy.company)} · ${record.case_id}</p></header>
@@ -293,11 +322,18 @@ function renderCase(record) {
     ${state.action || state.closed ? `<div class="recorded"><strong>${e(queueReason(record, state))}</strong>${timer(state.outcome?.booked ? null : state.action?.expiresAt)}
         ${holdExpired(state) ? '<button type="button" id="reopen" class="text-button">Return to review</button>' : ''}
         ${state.action ? '<a class="back" href="#/review">Review recorded actions</a>' : ''}</div>` : ''}
+    ${state.draft?.needsReview ? '<p class="warning" role="status">The staged flight no longer meets the selected meeting time. Stage a new selection before sending.</p>' : ''}
     <section class="recommendation">
-      <div class="advice-line"><h2>${best ? `Recommendation · ${e(best.option.flights)}` : 'Decision support'}</h2>
-        ${claudeEnabled && canStage ? '<button type="button" class="text-button" id="ask-claude">Ask Claude</button>' : ''}</div>
-      <p>${e(advice?.source === 'claude' ? advice.message : best?.detail || reviewText)}</p>
-      <small>${advice?.source === 'claude' ? 'Claude · Agent confirms the action' : advice ? 'Claude unavailable · Showing case checks' : 'Based on case checks'}</small>
+      <h2>${best ? `Recommendation · ${e(best.option.flights)}` : 'Decision support'}</h2>
+      <p>${e(decisionSummary(record, state, best, results))}</p>
+      <small>Based on case checks</small>
+      <details class="follow-up"><summary>Ask a follow-up</summary>
+        ${claudeEnabled ? `<form id="follow-up" class="inline-form">
+          <label for="question">Question about this case</label>
+          <input id="question" name="question" type="text" required maxlength="360" placeholder="For example, why did the nonstop fail?">
+          <button class="secondary">Ask</button>
+        </form><p id="follow-up-answer" role="status"></p>` : '<p>AI follow-ups are unavailable. Case checks and evidence are available above and below.</p>'}
+      </details>
     </section>
     <section class="case-section"><h2>Compare flights</h2>
       ${ordered.length ? `<form id="stage-choice">
@@ -323,19 +359,27 @@ function renderCase(record) {
         <button class="secondary">Apply guidance</button>
       </div>
       ${guidance?.pending ? '<p class="warning">Confirm whether this is a nonstop requirement or context only.</p>' : ''}
-      ${advice?.nonstopSuggested && !guidance?.nonstopOnly ? '<p class="warning">Claude found a possible nonstop requirement. Confirm it above.</p>' : ''}
     </form>` : ''}
     ${evidence(record)}
     ${canStage ? `<details class="evidence"><summary>Close without action</summary><form id="close-case" class="inline-form">
       <label for="close-reason">Reason</label><input id="close-reason" name="reason" required maxlength="240" placeholder="For example, retime accepted">
       <button class="secondary">Mark no action</button></form></details>` : ''}`;
 
-  app.querySelector('#ask-claude')?.addEventListener('click', async event => {
-    const key = adviceKey(record, state);
-    event.currentTarget.disabled = true;
-    event.currentTarget.textContent = 'Checking…';
-    suggestions.set(key, await getAI(record, state));
-    if (location.hash === '#/' + record.case_id && key === adviceKey(record, stateFor(record))) refreshCase(record, '.recommendation h2');
+  app.querySelector('#follow-up')?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const question = new FormData(form).get('question').trim();
+    if (!question) return;
+    const answer = form.nextElementSibling;
+    const button = form.querySelector('button');
+    button.disabled = true;
+    answer.textContent = 'Checking the current case…';
+    const result = await getAI(record, state, { kind: 'followup', question });
+    if (!form.isConnected) return;
+    button.disabled = false;
+    answer.textContent = result.source === 'claude'
+      ? `AI explanation (Claude) · ${result.message}`
+      : 'AI is unavailable. Use the case checks and evidence to continue.';
   });
   app.querySelector('#extract-policy')?.addEventListener('click', async event => {
     event.currentTarget.disabled = true;
@@ -355,11 +399,21 @@ function renderCase(record) {
     refreshCase(record, '#extract-policy');
     announce('Selected policy rules signed off.');
   });
-  app.querySelector('#timing')?.addEventListener('submit', event => {
-    event.preventDefault();
-    updateCase(record, { deadline: new FormData(event.target).get('deadline') });
+  app.querySelector('#deadline')?.addEventListener('change', event => {
+    updateCase(record, changeMeetingTime(record, stateFor(record), event.currentTarget.value));
     refreshCase(record, '#deadline');
-    announce('Meeting time confirmed. Options updated.');
+  });
+  app.querySelector('#arrival-proof')?.addEventListener('submit', event => {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const arrivalCutoff = fields.get('cutoff').replace('T', ' ');
+    const arrivalSource = fields.get('source').trim();
+    if (!validArrivalCutoff(arrivalCutoff) || !arrivalSource) {
+      announce('Enter a valid local arrival time and its source.');
+      return;
+    }
+    updateCase(record, { arrivalCutoff, arrivalSource });
+    refreshCase(record, '#arrival-proof button');
   });
   app.querySelector('#verify-airport')?.addEventListener('change', event => {
     updateCase(record, { airportVerified: event.target.checked });
@@ -503,7 +557,7 @@ function renderReview() {
       const initial = stateFor(record);
       button.disabled = true;
       button.textContent = 'Drafting…';
-      const result = await getAI(record, initial, { kind: 'message', optionId: initial.draft.optionId, action: initial.draft.type });
+      const result = await getAI(record, initial, { kind: 'message', optionId: initial.draft.optionId, action: initial.draft.type, reason: initial.draft.reason });
       const current = stateFor(record).draft;
       if (result.source === 'claude' && current?.stagedAt === initial.draft.stagedAt && current.message === initial.draft.message) {
         updateCase(record, { draft: { ...current, message: result.message } });
@@ -607,7 +661,6 @@ try {
     save();
     queueSelection.clear();
     reviewExclusions.clear();
-    suggestions.clear();
     policyDrafts.clear();
     queueTab = TABS[0];
     query = '';

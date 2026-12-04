@@ -1,5 +1,5 @@
-import { GUIDE, verifiedPolicyRules } from './public/decision.js';
-import { optionsFor, prepareRecords, actionType } from './public/workflow.js';
+import { GUIDE, verifiedPolicyRules, missingArrivalAirport, validArrivalCutoff } from './public/decision.js';
+import { optionsFor, prepareRecords, actionType, composeDraft } from './public/workflow.js';
 
 const endpoint = 'https://api.anthropic.com/v1/messages';
 const defaultModel = 'claude-haiku-5-5';
@@ -12,17 +12,23 @@ export function caseEvidence(data, input, records = prepareRecords(data)) {
   const record = records.find(item => item.case_id === input?.caseId);
   if (!record) return null;
 
-  const { kind = 'case', deadline = '', airportVerified = false, optionId: requested, action, guidance, rules, inventoryRecheck = false } = input;
+  const { kind = 'case', deadline = '', airportVerified = false, optionId: requested, action, guidance, rules, inventoryRecheck = false,
+    question, reason = '', arrivalCutoff, arrivalSource } = input;
   const guide = GUIDE[record.case_id];
   if (typeof inventoryRecheck !== 'boolean') return null;
-  if (!['case', 'policy', 'message'].includes(kind)) return null;
+  if (!['case', 'policy', 'message', 'followup'].includes(kind)) return null;
+  if (kind === 'followup' && (typeof question !== 'string' || !question.trim() || question.length > 360)) return null;
+  if (kind === 'message' && (typeof reason !== 'string' || reason.length > 400 || (action === 'approval' && !reason.trim()))) return null;
+  if (arrivalCutoff && (!missingArrivalAirport(record) || !validArrivalCutoff(arrivalCutoff)
+    || typeof arrivalSource !== 'string' || !arrivalSource.trim() || arrivalSource.length > 100)) return null;
   if (deadline && !guide?.timing?.some(item => item.value === deadline)) return null;
   if (typeof airportVerified !== 'boolean' || (airportVerified && record.case_id !== 'RB-1003')) return null;
   if (guidance && (typeof guidance.text !== 'string' || guidance.text.length > 400
     || typeof guidance.nonstopOnly !== 'boolean' || typeof guidance.pending !== 'boolean')) return null;
 
   const approved = verifiedPolicyRules(record.policy, rules);
-  const results = optionsFor(record, { deadline, airportVerified, guidance, rules: approved, inventoryRecheck });
+  const state = { deadline, airportVerified, guidance, rules: approved, inventoryRecheck, arrivalCutoff };
+  const results = optionsFor(record, state);
   const selected = results.find(item => item.option.option_id === requested);
   if (kind === 'message' && (!actionType(selected) || actionType(selected) !== action)) return null;
   const allowed = results.filter(item => item.status === 'Eligible').map(item => item.option.option_id);
@@ -33,6 +39,8 @@ export function caseEvidence(data, input, records = prepareRecords(data)) {
       constraint: record.commitment_constraint,
       time: guide?.timing ? deadline || null : record.commitment_start_local || record.commitment_end_local || null,
       location: record.commitment_location,
+      chosenSource: guide?.timing?.find(item => item.value === deadline)?.source,
+      verifiedArrival: arrivalCutoff ? { localTime: arrivalCutoff, airport: missingArrivalAirport(record), source: arrivalSource } : undefined,
       conflictingSources: guide?.timing?.map(item => ({ time: item.value, source: item.source })),
     },
     preferences: {
@@ -47,12 +55,16 @@ export function caseEvidence(data, input, records = prepareRecords(data)) {
     policy: record.policy.policy_text,
     ...(record.case_id === 'RB-1003' ? { airportVerified } : {}),
     options: (kind === 'message' ? [selected] : results).map(({ option, cost, status, detail }) => ({
-      id: option.option_id, flights: option.flights, operating: option.operating, route: option.route,
+      ...(kind === 'case' ? { id: option.option_id } : {}), flights: option.flights, operating: option.operating, route: option.route,
       departure: option.depart_local, arrival: option.arrive_local, seats: option.seats_left, connections: Number(option.stops),
       addedCostUsd: cost, cabin: option.cabin, status, detail,
     })),
   };
-  return { key: JSON.stringify([record.case_id, kind, deadline, airportVerified, requested, action, guidance, approved, inventoryRecheck]), kind, allowed, action, evidence, policy: record.policy };
+  return {
+    key: JSON.stringify([record.case_id, kind, deadline, airportVerified, requested, action, guidance, approved, inventoryRecheck, question, reason, arrivalCutoff, arrivalSource]),
+    kind, allowed, action, evidence, policy: record.policy,
+    question, reason, record, state, selected,
+  };
 }
 
 export function createClaudeAdvisor(data, { apiKey, model = defaultModel, request = fetch } = {}) {
@@ -100,9 +112,16 @@ function task(context) {
   if (kind === 'message') {
     return {
       instruction: action === 'hold'
-        ? 'Draft a short message to the traveler about the flight proposal. Ask them to respond before the hold expires. The message is reviewed before the hold is placed, so use conditional language and omit precise expiry or assurances about ticketing.'
-        : 'Draft a short message to the corporate approver requesting a policy exception. Give the flight and cost impact. Do not say that approval, holding or ticketing has occurred.',
-      data: { action, option: evidence.options[0] },
+        ? 'Write only one short opening sentence acknowledging this flight disruption for the traveler. The application will add flight details and the response request. Do not tell the traveler to reply or ask a question.'
+        : 'Write only one short opening sentence introducing a corporate policy exception. The application will add the proposed flight, cost, policy conflict, agent justification and approval request. Do not include those details or ask for approval yourself.',
+      data: { action, option: evidence.options[0], ...(action === 'approval' ? { agentJustification: context.reason } : {}) },
+      schema: object({ message: string }),
+    };
+  }
+  if (kind === 'followup') {
+    return {
+      instruction: 'Answer the agent’s actual question in at most three short sentences. Explain only the supplied case evidence. The option statuses come from authoritative checks; do not change them, invent confirmation, or suggest booking changes outside this case. For a comparison use customer-facing flight numbers. If there is a blocker, identify what the agent can verify next.',
+      data: { question: context.question, case: evidence },
       schema: object({ message: string }),
     };
   }
@@ -132,7 +151,12 @@ async function askClaude(context, { apiKey, model, request }) {
   if (typeof answer.message !== 'string' || !answer.message.trim() || answer.message.length > 800) throw new Error('Invalid message');
   const result = { source: 'claude', message: answer.message.trim() };
   if (context.kind === 'policy') return { ...result, rules: verifiedPolicyRules(context.policy, answer.rules) };
-  if (context.kind === 'message') return result;
+  if (context.kind === 'message') {
+    const intro = result.message.length <= 120 && !/OPT-|reply|respond|confirm|let (?:me|us) know|please|whether|[$?]|agent justification|policy conflict/i.test(result.message)
+      ? result.message : '';
+    return { ...result, message: composeDraft(context.record, context.state, context.selected, context.action, context.reason, intro) };
+  }
+  if (context.kind === 'followup') return result;
   if (answer.choice !== 'review' && !context.allowed.includes(answer.choice)) throw new Error('Invalid option');
   return {
     ...result,
