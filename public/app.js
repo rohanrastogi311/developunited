@@ -6,6 +6,9 @@ import {
 
 const app = document.querySelector('#app');
 const live = document.querySelector('#live');
+const problemStatement = document.querySelector('#problem-statement');
+document.querySelector('#open-problem-statement').onclick = () => problemStatement.showModal();
+
 const storageKey = 'united-workflow-v2';
 const emptyStore = () => ({ cases: {}, preferences: {}, policies: {} });
 const store = loadStore();

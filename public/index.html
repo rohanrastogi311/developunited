@@ -19,6 +19,16 @@
     </div>
   </header>
   <main class="shell" id="app"><p>Loading disruptions…</p></main>
+  <button type="button" id="open-problem-statement" class="secondary problem-trigger" aria-haspopup="dialog" aria-controls="problem-statement">Problem Statement</button>
+  <dialog id="problem-statement" aria-labelledby="problem-title">
+    <h2 id="problem-title">Problem Statement</h2>
+    <p>When United cancels a corporate flight about a week before departure, the agency agent has to get the traveler to their commitment, follow the employer’s policy, and work through a queue of 80 to 120 disruptions a day.</p>
+    <p><strong>Success:</strong> less agent time per case, travelers still make their commitments, and fewer <em>avoidable</em> moves off United.</p>
+    <p><strong>Conflict of interest:</strong> United wants the booking, while the client wants policy and cost respected.</p>
+    <form method="dialog" class="dialog-buttons">
+      <button class="secondary">Close</button>
+    </form>
+  </dialog>
   <div id="live" class="sr-only" role="status" aria-live="polite"></div>
 </body>
 </html>
