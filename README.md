@@ -20,3 +20,9 @@ The app shows all 82 disruption records from the fictional workbook snapshot tak
 The first assumption to test is whether source-backed recommendations help agents reach a correct next action faster. Compare active handling time on matched cases and check for missed commitments and policy errors. To assess the carrier-share target, measure how many actual off-United rebookings had an available, policy- and traveler-qualified United option at decision time.
 
 The app runs from the checked-in fixture. Use `python scripts/import_sample.py` to regenerate it from the [sample workbook](https://docs.google.com/spreadsheets/d/1ie1-EnDy9Bronskn_WPL6TyGaCQz5-BtpbeHAO6R3cM/edit?gid=213370153#gid=213370153).
+
+## Claude recommendations
+
+Set `ANTHROPIC_API_KEY` as a server-side environment secret and restart the server. For a local checkout, you can also put it in an ignored `.env` file and run `node --env-file=.env server.mjs`. `ANTHROPIC_MODEL` optionally overrides the default `claude-haiku-5-5`.
+
+**Ask Claude** sends the fictional case’s policy, preference fields, timing and evaluated options. The app omits traveler names and agent notes from requests. Recommendations can select among options that already passed the guided case rules or identify a step for manual review. The agent still selects and confirms the decision. Case rules supply the immediate suggestion and remain available if the key is missing or Claude is unavailable. Only use the keyed prototype in a private environment.
