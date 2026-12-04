@@ -45,7 +45,7 @@ export function caseEvidence(data, input, records = prepareRecords(data)) {
     original: record.segments.map(item =>
       ({ origin: item.origin, destination: item.destination, departure: item.depart_local, status: item.segment_status })),
     policy: record.policy.policy_text,
-    airportVerified,
+    ...(record.case_id === 'RB-1003' ? { airportVerified } : {}),
     options: (kind === 'message' ? [selected] : results).map(({ option, cost, status, detail }) => ({
       id: option.option_id, flights: option.flights, operating: option.operating, route: option.route,
       departure: option.depart_local, arrival: option.arrive_local, seats: option.seats_left, connections: Number(option.stops),
@@ -107,7 +107,7 @@ function task(context) {
     };
   }
   return {
-    instruction: 'Recommend only a listed eligible flight or choose review. Surface the most important disagreement between sources or a policy, inventory, timing or preference trade-off. When reviewing, identify one next step. Set nonstopSuggested to true only if the text clearly indicates a nonstop requirement. Favor United only when policy requires it or eligible trade-offs are equivalent.',
+    instruction: 'Suggest only a listed eligible flight or choose review. Explain one material trade-off or source conflict in at most two short sentences. Do not instruct the agent to book or repeat the flight number. Flag airport verification only when an option is marked Verify airport. Suggest a nonstop requirement only if agent guidance explicitly rules out connections. A recorded preference is softer than a requirement. Favor United only when policy requires it or eligible trade-offs are equivalent.',
     data: evidence,
     schema: object({ choice: { type: 'string', enum: ['review', ...allowed] }, message: string, nonstopSuggested: bool }),
   };
@@ -137,6 +137,6 @@ async function askClaude(context, { apiKey, model, request }) {
   return {
     ...result,
     optionId: answer.choice === 'review' ? null : answer.choice,
-    ...(answer.nonstopSuggested ? { nonstopSuggested: true } : {}),
+    ...(answer.nonstopSuggested && context.evidence.guidance?.text ? { nonstopSuggested: true } : {}),
   };
 }

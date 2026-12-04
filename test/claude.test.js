@@ -17,6 +17,7 @@ test('Claude receives only server-selected evidence and supports eligible option
       const payload = JSON.parse(options.body);
       const evidence = JSON.parse(payload.messages[0].content);
       assert.equal(evidence.options.length, 4);
+      assert.equal(Object.hasOwn(evidence, 'airportVerified'), false);
       assert.equal(evidence.options.find(item => item.id === 'OPT-0001').status, 'Eligible');
       assert.deepEqual(payload.output_config.format.schema.properties.choice.enum, ['review', 'OPT-0001']);
       assert.doesNotMatch(options.body, /Marcus Bell|private note/);
@@ -40,7 +41,9 @@ test('a model response cannot make a blocked flight eligible', async () => {
 });
 
 test('approved evidence updates the candidate set and unsupported inputs are rejected', () => {
-  assert.deepEqual(caseEvidence(sample, { caseId: 'RB-1003', airportVerified: true }).allowed, ['OPT-0012']);
+  const alternate = caseEvidence(sample, { caseId: 'RB-1003', airportVerified: true });
+  assert.deepEqual(alternate.allowed, ['OPT-0012']);
+  assert.equal(alternate.evidence.airportVerified, true);
   assert.equal(caseEvidence(sample, { caseId: 'RB-1001', airportVerified: true }), null);
   assert.equal(caseEvidence(sample, { caseId: 'RB-1009', deadline: 'invented' }), null);
 });
