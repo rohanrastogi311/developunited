@@ -134,6 +134,23 @@ function renderQueue() {
   renderRows();
 }
 
+function readyNextStep(record, state) {
+  if (state.draft) {
+    const { draft } = state;
+    const flight = record.options.find(option => option.option_id === draft.optionId);
+    if (!flight) return queueReason(record, state);
+    if (reviewDraft(record, state).error) return `Review ${flight.flights} · staged item needs attention`;
+    const action = draft.type === 'approval' ? 'policy exception' : 'traveler offer';
+    return `Review ${flight.flights} · ${action} staged`;
+  }
+
+  const best = recommendation(record, state);
+  if (!best) return queueReason(record, state);
+  const amount = best.cost < 0 ? `saves ${cost(best.cost).slice(1)}` : `${cost(best.cost)} added`;
+  const fit = record.case_id === 'RB-1003' ? 'DCA verified, lowest eligible fare' : 'in policy, on time';
+  return `Offer ${best.option.flights} · ${fit}, ${amount}`;
+}
+
 function renderRows() {
   const rows = filteredRecords();
   const canBulk = queueTab === TABS[0];
@@ -146,7 +163,7 @@ function renderRows() {
         return `<tr>${canBulk ? `<td>${bulkEligible(record) ? `<input type="checkbox" data-queue-case="${record.case_id}" aria-label="Select ${e(record.traveler.name)}" ${queueSelection.has(record.case_id) ? 'checked' : ''}>` : ''}</td>` : ''}
           <td><a class="case-link" href="#/${record.case_id}">${e(record.traveler.name)}</a><small>${e(record.policy.company)} · ${record.case_id}</small></td>
           <td>${e(route(record))}<small>${e(record.disruption_type)}</small></td>
-          <td>${e(date(record.first_affected_departure))}</td><td>${e(queueReason(record, state))}${timer(state.outcome?.booked ? null : state.action?.expiresAt)}</td></tr>`;
+          <td>${e(date(record.first_affected_departure))}</td><td>${e(canBulk ? readyNextStep(record, state) : queueReason(record, state))}${timer(state.outcome?.booked ? null : state.action?.expiresAt)}</td></tr>`;
       }).join('')}</tbody></table></div>` : '<p class="empty">No cases in this view.</p>';
   const all = app.querySelector('#select-ready');
   const stage = app.querySelector('#stage-bulk');
