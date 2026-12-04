@@ -22,7 +22,7 @@ The first assumption to test is whether source-backed recommendations help agent
 
 ## Claude and Vercel
 
-The Vercel deployment serves the static app from `public/` and the Claude endpoints from `api/`. Set `ANTHROPIC_API_KEY` as a server-side Vercel environment secret. For a local checkout, set it in an ignored `.env` file and run `node --env-file=.env server.mjs`. `ANTHROPIC_MODEL` optionally overrides the default `claude-haiku-5-5`.
+The Vercel deployment serves the static app from `public/` and the Claude endpoints from `api/`. The server reads the `Anthropic_API_Key` secret configured in Vercel and also supports the standard `ANTHROPIC_API_KEY` name. For a local checkout, set it in an ignored `.env` file and run `node --env-file=.env server.mjs`. `ANTHROPIC_MODEL` optionally overrides the default `claude-haiku-5-5`.
 
 Claude can suggest an eligible option, highlight contradictions, read case guidance, draft a traveler or approver message, and propose supported spend or connection thresholds with source quotes. Case checks still gate selection and send. Model-derived policy thresholds require explicit agent sign-off. The prototype validates these thresholds against the reviewed workbook rules for the corresponding account. Use fictional information in agent guidance and review Claude drafts before approval.
 

@@ -1,7 +1,7 @@
 import sample from './public/sample.json' with { type: 'json' };
 import { createClaudeAdvisor } from './claude.mjs';
 
-const apiKey = process.env.ANTHROPIC_API_KEY;
+const apiKey = process.env.Anthropic_API_Key?.trim() || process.env.ANTHROPIC_API_KEY?.trim();
 const advise = createClaudeAdvisor(sample, { apiKey, model: process.env.ANTHROPIC_MODEL });
 
 function json(response, status, value) {
