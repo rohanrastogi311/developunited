@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rebooking Desk · United for Business</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#" aria-label="United for Business, back to queue">
+      <span class="brand-mark" aria-hidden="true">U</span>
+      <span>UNITED <span class="brand-sub">FOR BUSINESS</span></span>
+    </a>
+    <div class="top-actions">
+      <span class="demo-label"><span></span> Demo workspace</span>
+      <button class="reset" id="reset" type="button">Reset demo</button>
+    </div>
+  </header>
+  <main id="app"><p class="loading">Loading disruption queue…</p></main>
+  <dialog id="action-dialog"></dialog>
+  <div id="live" class="sr-only" role="status" aria-live="polite"></div>
+</body>
+</html>
