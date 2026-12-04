@@ -4,25 +4,26 @@ A desktop-first prototype for agency agents recovering corporate trips after a U
 
 ```sh
 npm start
+npm test
 ```
 
-Open `http://localhost:3000` on the machine running the server. The server uses `PORT` when supplied. Run the decision checks with `npm test`.
+Open `http://localhost:3000` on the machine running the server. The server uses `PORT` when supplied.
 
 ## Demo
 
-- **RB-1001 · Marcus Bell.** Review the $0 United nonstop and its early departure trade-off, then place a simulated hold. The earlier flight with an extra hotel night can be routed for approval.
-- **RB-1009 · Mateo Castillo.** Confirm either source for the meeting time and compare the results. The Wednesday calendar update makes options available. The Wednesday arrival at 10:45 AM misses the updated 10:00 AM meeting.
-- **RB-1003 · Ruth Mensah.** See why the account’s lowest-fare rule favors Delta, then verify the airport and ground transfer before placing the simulated hold.
-- **RB-1013 · Group example.** Search by case ID to see why two seats cannot cover four travelers. This is a manual review case.
+1. In **Ready to approve**, select two or more cases. **Review selected** stages their eligible flights with editable traveler messages. Approval is a separate action.
+2. Open **RB-1009 · Mateo Castillo** under **Needs your call**. Confirm the newer meeting time, then apply a note such as “She can’t do connections.” The decision checks update and block a connection. Select an eligible alternative to see the override reason and preference controls.
+3. Open **RB-1001 · Marcus Bell** to route the extra hotel cost for approval, or **RB-1003 · Ruth Mensah** to verify the alternate airport before staging the cheapest flight.
+4. In **Review and send**, confirm the batch. Traveler offers start a 36-hour simulated hold and approver requests wait for a separate decision. Record simulated booking, commitment, or audit outcomes to update the demo metrics.
 
-The app shows all 82 disruption records from the fictional workbook snapshot taken November 10, 2026 at 9 AM Pacific. The three guided cases use prepared evidence examples and a deterministic eligibility and ranking pass scoped to those cases. Other records can be inspected in manual review. The prototype records holds and approval requests in browser storage. **Reset demo** clears that state. Inventory, approvals, and follow-up times are simulated. There are no outbound messages or ticketing calls.
+The queue contains 82 fictional disruption records from the Nov 10, 2026 inventory snapshot. Three guided cases and five additional reviewed cases support staged actions. Remaining cases support manual review and closure. Everything is a simulation. Holds, messages, preferences, and outcomes are stored in the current browser.
 
 The first assumption to test is whether source-backed recommendations help agents reach a correct next action faster. Compare active handling time on matched cases and check for missed commitments and policy errors. To assess the carrier-share target, measure how many actual off-United rebookings had an available, policy- and traveler-qualified United option at decision time.
 
+## Claude and Vercel
+
+The Vercel deployment serves the static app from `public/` and the Claude endpoints from `api/`. Set `ANTHROPIC_API_KEY` as a server-side Vercel environment secret. For a local checkout, set it in an ignored `.env` file and run `node --env-file=.env server.mjs`. `ANTHROPIC_MODEL` optionally overrides the default `claude-haiku-5-5`.
+
+Claude can suggest an eligible option, highlight contradictions, read case guidance, draft a traveler or approver message, and propose supported spend or connection thresholds with source quotes. Case checks still gate selection and send. Model-derived policy thresholds require explicit agent sign-off. The prototype validates these thresholds against the reviewed workbook rules for the corresponding account. Use fictional information in agent guidance and review Claude drafts before approval.
+
 The app runs from the checked-in fixture. Use `python scripts/import_sample.py` to regenerate it from the [sample workbook](https://docs.google.com/spreadsheets/d/1ie1-EnDy9Bronskn_WPL6TyGaCQz5-BtpbeHAO6R3cM/edit?gid=213370153#gid=213370153).
-
-## Claude recommendations
-
-Set `ANTHROPIC_API_KEY` as a server-side environment secret and restart the server. For a local checkout, you can also put it in an ignored `.env` file and run `node --env-file=.env server.mjs`. `ANTHROPIC_MODEL` optionally overrides the default `claude-haiku-5-5`.
-
-**Ask Claude** sends the fictional case’s policy, preference fields, timing and evaluated options. The app omits traveler names and agent notes from requests. Recommendations can select among options that already passed the guided case rules or identify a step for manual review. The agent still selects and confirms the decision. Case rules supply the immediate suggestion and remain available if the key is missing or Claude is unavailable. Only use the keyed prototype in a private environment.

@@ -49,3 +49,32 @@ test('a missing key uses rules without contacting Claude', async () => {
   const advise = createClaudeAdvisor(sample, { request: async () => assert.fail('Unexpected model call') });
   assert.deepEqual(await advise({ caseId: 'RB-1001' }), { source: 'rules', reason: 'unconfigured' });
 });
+
+test('policy analysis returns exact supported thresholds and flags fabricated ones', async () => {
+  const advise = createClaudeAdvisor(sample, {
+    apiKey: 'test-key',
+    request: async () => Response.json({ content: [{ type: 'text', text: JSON.stringify({
+      message: 'The $150 clause is a fare comparison.',
+      rules: [
+        { field: 'approvalAboveUsd', value: 200, excerpt: 'Changes that add more than $200 in total trip cost, including hotel nights, require approval from the Travel Manager.' },
+        { field: 'approvalAboveUsd', value: 150, excerpt: 'Book the lowest logical fare within $150 of the lowest fare available for the travel window.' },
+      ],
+    }) }] }),
+  });
+  const answer = await advise({ caseId: 'RB-1001', kind: 'policy' });
+  assert.deepEqual(answer.rules.map(rule => rule.value), [200]);
+});
+
+test('drafting an approval message accepts a policy exception and rejects hold claims for it', async () => {
+  const advise = createClaudeAdvisor(sample, {
+    apiKey: 'test-key', request: async (_, options) => {
+      const evidence = JSON.parse(JSON.parse(options.body).messages[0].content);
+      assert.equal(evidence.action, 'approval');
+      assert.equal(evidence.option.id, 'OPT-0002');
+      return Response.json({ content: [{ type: 'text', text: '{"message":"Please review the $289 extra hotel cost."}' }] });
+    },
+  });
+  const input = { caseId: 'RB-1001', kind: 'message', optionId: 'OPT-0002' };
+  assert.deepEqual(await advise({ ...input, action: 'hold' }), { source: 'rules', reason: 'invalid' });
+  assert.equal((await advise({ ...input, action: 'approval' })).message, 'Please review the $289 extra hotel cost.');
+});

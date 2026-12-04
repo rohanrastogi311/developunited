@@ -10,12 +10,15 @@
 <body>
   <header class="topbar">
     <div class="shell bar-inner">
-      <a class="brand" href="#">United Rebooking Desk</a>
-      <button class="text-button" id="reset" type="button">Reset demo</button>
+      <span class="brand">United Rebooking Desk</span>
+      <nav class="app-nav" aria-label="Main">
+        <a id="queue-nav" href="#">Queue</a>
+        <a id="review-nav" href="#/review">Review and send</a>
+        <button class="text-button" id="reset" type="button">Reset demo</button>
+      </nav>
     </div>
   </header>
   <main class="shell" id="app"><p>Loading disruptions…</p></main>
-  <dialog id="action-dialog" aria-labelledby="dialog-title"></dialog>
   <div id="live" class="sr-only" role="status" aria-live="polite"></div>
 </body>
 </html>

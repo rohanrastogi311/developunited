@@ -102,3 +102,46 @@ dialog textarea { display: block; width: 100%; resize: vertical; }
   .queue-tools { flex-wrap: wrap; }
   .decision-bar { flex-wrap: wrap; }
 }
+
+.app-nav { display: flex; gap: 16px; align-items: center; }
+.app-nav a { text-decoration: none; font-weight: 630; }
+.app-nav a[aria-current] { text-decoration: underline; text-underline-offset: 4px; }
+.app-nav a:hover { text-decoration: underline; }
+.page-title p, .muted { color: var(--muted); }
+.queue-tabs { display: flex; flex-wrap: wrap; gap: 4px 12px; border-bottom: 1px solid var(--line); margin-top: 15px; }
+.queue-tabs button { border: 0; border-bottom: 2px solid transparent; background: none; color: #344255; padding: 7px 3px; }
+.queue-tabs button[aria-pressed="true"] { color: #174fb9; border-bottom-color: #174fb9; font-weight: 700; }
+.queue-tabs span { margin-left: 3px; font-size: 12px; color: var(--muted); }
+.queue-tools { justify-content: space-between; }
+.queue-table th:has(input), .queue-table td:has(input) { width: 34px; }
+.recommendation { margin-top: 12px; padding: 11px 0; border-bottom: 1px solid var(--line); }
+.recommendation p { margin-top: 3px; }
+.case-section > h2 { margin-bottom: 7px; }
+.inline-form { display: flex; flex-wrap: wrap; align-items: end; gap: 7px; margin: 7px 0; }
+.inline-form label { font-weight: 600; }
+.inline-form input:not([type="checkbox"]) { padding: 7px; border: 1px solid #c8d0dc; border-radius: 5px; }
+.issue .checkbox { margin-top: 6px; }
+.warning, .form-error { color: #903817; }
+.form-error:not(:empty) { margin-top: 5px; }
+.suggested { color: #174fb9; font-weight: 650; }
+.guidance { margin-top: 16px; padding: 9px 0; border-top: 1px solid var(--line); }
+.guidance textarea, .override textarea, .review-item textarea { display: block; width: 100%; resize: vertical; margin: 5px 0; }
+.guidance-controls, .review-heading, .review-controls { display: flex; gap: 9px 15px; flex-wrap: wrap; align-items: center; }
+.guidance-controls .secondary { margin-left: auto; }
+.override { margin-top: 9px; padding: 8px; background: var(--soft); }
+.evidence .secondary { margin: 6px 0; }
+.review-items { display: grid; gap: 7px; }
+.review-item, .sent-item { padding: 9px 11px; border: 1px solid var(--line); border-radius: 5px; }
+.review-heading { justify-content: space-between; }
+.review-controls { justify-content: flex-end; }
+.timer { display: block; color: #74412a; font-size: 12px; }
+.recorded .back, .recorded .text-button { margin-right: 12px; }
+.sent-item { margin-bottom: 7px; }
+.sent-message { margin-top: 4px; }
+.outcome select { display: block; }
+.metrics { display: flex; flex-wrap: wrap; gap: 14px; }
+.metrics dt { color: var(--muted); font-size: 12px; }
+.metrics dd { margin: 0; font-weight: 680; }
+@media (max-width: 550px) {
+  .bar-inner { align-items: flex-start; flex-direction: column; gap: 1px; padding-block: 6px; }
+}
