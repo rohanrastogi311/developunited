@@ -203,14 +203,12 @@ function commitment(record, state) {
 function warnings(record, state) {
   const timing = GUIDE[record.case_id]?.timing;
   if (timing) {
-    const source = timing.find(item => item.value === state.deadline);
     return `<div class="timing-choice">
       <label for="deadline">Which meeting time should we use?</label>
       <select id="deadline" ${state.action ? 'disabled' : ''}>
         <option value="">Choose a source</option>
         ${timing.map(item => `<option value="${e(item.value)}" ${state.deadline === item.value ? 'selected' : ''}>${e(date(item.value, true))} · ${e(item.source)}</option>`).join('')}
       </select>
-      ${source ? `<small role="status">Using ${e(date(source.value, true))} from ${e(source.source)}.</small>` : ''}
     </div>`;
   }
   const airport = missingArrivalAirport(record);

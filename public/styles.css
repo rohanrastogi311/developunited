@@ -148,6 +148,5 @@ dialog textarea { display: block; width: 100%; resize: vertical; }
 
 .timing-choice, .arrival-proof, .follow-up { margin-top: 7px; }
 .timing-choice label, .arrival-proof input { display: block; }
-.timing-choice small { margin-top: 4px; }
 .follow-up input { flex: 1 0 min(100%, 16rem); }
 #follow-up-answer:not(:empty) { margin-top: 5px; }
